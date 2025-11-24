@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+  <body>
+    <h2>WASM Demo (C → WebAssembly)</h2>
+    <button onclick="runAdd()">Run add(3,4)</button>
+    <p id="output"></p>
+
+    <script src="hello.js"></script>
+    <script>
+      let ModuleInstance = null;
+
+      Module().then((m) => {
+        ModuleInstance = m;
+        console.log("WASM loaded!");
+      });
+
+      function runAdd() {
+        const result = ModuleInstance._add(3, 4);
+        document.getElementById("output").innerText = "Result: " + result;
+      }
+    </script>
+  </body>
+</html>

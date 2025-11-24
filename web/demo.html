@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>WASM: Main Thread vs Web Worker</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 20px;
+      background: #f5f5f5;
+    }
+    .container {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-top: 20px;
+    }
+    .panel {
+      background: white;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    h1 {
+      text-align: center;
+      color: #333;
+    }
+    h2 {
+      color: #555;
+      border-bottom: 2px solid #ddd;
+      padding-bottom: 10px;
+    }
+    .status {
+      padding: 10px;
+      margin: 10px 0;
+      border-radius: 4px;
+      font-weight: bold;
+    }
+    .status.idle {
+      background: #e0e0e0;
+      color: #666;
+    }
+    .status.running {
+      background: #ffeb3b;
+      color: #333;
+    }
+    .status.complete {
+      background: #4caf50;
+      color: white;
+    }
+    .status.blocked {
+      background: #f44336;
+      color: white;
+    }
+    button {
+      background: #2196F3;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      font-size: 16px;
+      border-radius: 4px;
+      cursor: pointer;
+      margin: 5px;
+      width: 100%;
+    }
+    button:hover {
+      background: #1976D2;
+    }
+    button:disabled {
+      background: #ccc;
+      cursor: not-allowed;
+    }
+    .result {
+      margin-top: 15px;
+      padding: 15px;
+      background: #f9f9f9;
+      border-radius: 4px;
+      font-family: monospace;
+    }
+    .ui-test {
+      margin-top: 20px;
+      padding: 15px;
+      background: #fff3cd;
+      border: 2px solid #ffc107;
+      border-radius: 4px;
+    }
+    .ui-test button {
+      background: #ff9800;
+      width: auto;
+      margin: 5px;
+    }
+    .ui-test button:hover {
+      background: #f57c00;
+    }
+    .counter {
+      font-size: 24px;
+      font-weight: bold;
+      color: #2196F3;
+      margin: 10px 0;
+    }
+    .info {
+      background: #e3f2fd;
+      padding: 10px;
+      border-radius: 4px;
+      margin: 10px 0;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <h1>WASM Performance Comparison: Main Thread vs Web Worker</h1>
+  
+  <div class="info">
+    <strong>Test Instructions:</strong> Click the heavy computation buttons and try clicking the UI test buttons while computation is running. 
+    Notice how the main thread version blocks the UI, while the worker version keeps it responsive!
+  </div>
+
+  <div class="container">
+    <!-- Main Thread Panel -->
+    <div class="panel">
+      <h2>Main Thread (Blocking)</h2>
+      <div id="main-status" class="status idle">Ready</div>
+      
+      <button onclick="runMainThreadAdd()">Quick Add (3 + 4)</button>
+      <button onclick="runMainThreadHeavy(50000)">Heavy: ~2-5 seconds (50K iterations)</button>
+      <button onclick="runMainThreadHeavy(100000)">Heavy: ~5-10 seconds (100K iterations)</button>
+      <button onclick="runMainThreadHeavy(200000)">Heavy: ~10-20 seconds (200K iterations)</button>
+      
+      <div id="main-result" class="result" style="display:none;"></div>
+      
+      <div class="ui-test">
+        <strong>UI Responsiveness Test:</strong>
+        <div class="counter">Counter: <span id="main-counter">0</span></div>
+        <button onclick="incrementMainCounter()">Increment Counter</button>
+        <p><small>Try clicking this while heavy computation runs!</small></p>
+      </div>
+    </div>
+
+    <!-- Web Worker Panel -->
+    <div class="panel">
+      <h2>Web Worker (Non-Blocking)</h2>
+      <div id="worker-status" class="status idle">Initializing...</div>
+      
+      <button id="worker-add-btn" onclick="runWorkerAdd()" disabled>Quick Add (3 + 4)</button>
+      <button id="worker-heavy-btn1" onclick="runWorkerHeavy(50000)" disabled>Heavy: ~2-5 seconds (50K iterations)</button>
+      <button id="worker-heavy-btn2" onclick="runWorkerHeavy(100000)" disabled>Heavy: ~5-10 seconds (100K iterations)</button>
+      <button id="worker-heavy-btn3" onclick="runWorkerHeavy(200000)" disabled>Heavy: ~10-20 seconds (200K iterations)</button>
+      
+      <div id="worker-result" class="result" style="display:none;"></div>
+      
+      <div class="ui-test">
+        <strong>UI Responsiveness Test:</strong>
+        <div class="counter">Counter: <span id="worker-counter">0</span></div>
+        <button onclick="incrementWorkerCounter()">Increment Counter</button>
+        <p><small>This stays responsive even during computation!</small></p>
+      </div>
+    </div>
+  </div>
+
+  <script src="hello.js"></script>
+  <script>
+    // Main Thread WASM
+    let ModuleInstance = null;
+    let mainCounter = 0;
+    let workerCounter = 0;
+
+    Module().then((m) => {
+      ModuleInstance = m;
+      updateMainStatus('idle', 'Ready');
+    });
+
+    // Web Worker
+    const worker = new Worker('worker.js');
+    let workerReady = false;
+
+    worker.onmessage = function(e) {
+      const { type, result, duration, message } = e.data;
+      
+      if (type === 'ready') {
+        workerReady = true;
+        updateWorkerStatus('idle', 'Ready');
+        document.getElementById('worker-add-btn').disabled = false;
+        document.getElementById('worker-heavy-btn1').disabled = false;
+        document.getElementById('worker-heavy-btn2').disabled = false;
+        document.getElementById('worker-heavy-btn3').disabled = false;
+      } else if (type === 'result') {
+        updateWorkerStatus('complete', `Complete in ${(duration/1000).toFixed(2)}s (${duration.toFixed(2)}ms)`);
+        showWorkerResult(result, duration);
+      }
+    };
+
+    // Main Thread Functions
+    function runMainThreadAdd() {
+      updateMainStatus('running', 'Computing...');
+      const startTime = performance.now();
+      const result = ModuleInstance._add(3, 4);
+      const endTime = performance.now();
+      const duration = endTime - startTime;
+      updateMainStatus('complete', `Complete in ${duration.toFixed(2)}ms`);
+      showMainResult(result, duration);
+    }
+
+    function runMainThreadHeavy(iterations = 100000) {
+      updateMainStatus('running', `Computing ${iterations.toLocaleString()} iterations (UI may freeze)...`);
+      const startTime = performance.now();
+      const result = ModuleInstance._heavy_computation(iterations);
+      const endTime = performance.now();
+      const duration = endTime - startTime;
+      updateMainStatus('complete', `Complete in ${(duration/1000).toFixed(2)}s (${duration.toFixed(2)}ms)`);
+      showMainResult(result, duration);
+    }
+
+    function incrementMainCounter() {
+      mainCounter++;
+      document.getElementById('main-counter').textContent = mainCounter;
+    }
+
+    // Worker Functions
+    function runWorkerAdd() {
+      if (!workerReady) return;
+      updateWorkerStatus('running', 'Computing in worker...');
+      worker.postMessage({
+        type: 'compute',
+        data: {
+          functionName: 'add',
+          args: [3, 4]
+        }
+      });
+    }
+
+    function runWorkerHeavy(iterations = 100000) {
+      if (!workerReady) return;
+      updateWorkerStatus('running', `Computing ${iterations.toLocaleString()} iterations in worker (UI stays responsive)...`);
+      worker.postMessage({
+        type: 'compute',
+        data: {
+          functionName: 'heavy_computation',
+          args: [iterations]
+        }
+      });
+    }
+
+    function incrementWorkerCounter() {
+      workerCounter++;
+      document.getElementById('worker-counter').textContent = workerCounter;
+    }
+
+    // UI Update Functions
+    function updateMainStatus(state, message) {
+      const statusEl = document.getElementById('main-status');
+      statusEl.className = `status ${state}`;
+      statusEl.textContent = message;
+    }
+
+    function updateWorkerStatus(state, message) {
+      const statusEl = document.getElementById('worker-status');
+      statusEl.className = `status ${state}`;
+      statusEl.textContent = message;
+    }
+
+    function showMainResult(result, duration) {
+      const resultEl = document.getElementById('main-result');
+      resultEl.style.display = 'block';
+      resultEl.innerHTML = `
+        <strong>Result:</strong> ${result}<br>
+        <strong>Duration:</strong> ${(duration/1000).toFixed(2)}s (${duration.toFixed(2)}ms)
+      `;
+    }
+
+    function showWorkerResult(result, duration) {
+      const resultEl = document.getElementById('worker-result');
+      resultEl.style.display = 'block';
+      resultEl.innerHTML = `
+        <strong>Result:</strong> ${result}<br>
+        <strong>Duration:</strong> ${(duration/1000).toFixed(2)}s (${duration.toFixed(2)}ms)
+      `;
+    }
+  </script>
+</body>
+</html>
+
